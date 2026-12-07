@@ -107,6 +107,11 @@ class MockServiceClient {
     }
   }
 
+  /// Opens the system file picker and returns the chosen file's text, or
+  /// null when the user backs out. Throws [PlatformException] on read errors.
+  Future<String?> pickGpxFile() =>
+      platform.invokeMethod<String>('pickGpxFile');
+
   Future<void> stopMocking() async {
     try {
       await platform.invokeMethod('stopMocking');

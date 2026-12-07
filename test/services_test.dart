@@ -7,6 +7,64 @@ import 'package:gps_mock/services/update_service.dart';
 import 'package:latlong2/latlong.dart';
 
 void main() {
+  group('Google Routes', () {
+    test('decodes the reference polyline from Google docs', () {
+      final points = RouteService.decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+      expect(points, hasLength(3));
+      expect(points[0].latitude, closeTo(38.5, 1e-9));
+      expect(points[0].longitude, closeTo(-120.2, 1e-9));
+      expect(points[2].latitude, closeTo(43.252, 1e-9));
+      expect(points[2].longitude, closeTo(-126.453, 1e-9));
+    });
+
+    test('parses a computeRoutes response', () {
+      const body = '{"routes":[{"distanceMeters":1200,"duration":"345s",'
+          '"polyline":{"encodedPolyline":"_p~iF~ps|U_ulLnnqC"}}]}';
+      final result = RouteService.parseGoogleResponse(200, body);
+      expect(result.points, hasLength(2));
+      expect(result.distanceMeters, 1200);
+      expect(result.osrmDurationSeconds, 345);
+    });
+
+    test('surfaces the API error message', () {
+      const body = '{"error":{"code":403,"message":"API key not valid."}}';
+      expect(
+        () => RouteService.parseGoogleResponse(403, body),
+        throwsA(isA<RouteException>().having(
+            (e) => e.message, 'message', contains('API key not valid'))),
+      );
+    });
+  });
+
+  group('GpxRoute.parse', () {
+    test('prefers track points and reads recorded duration', () {
+      const gpx = '''<?xml version="1.0"?><gpx><wpt lat="1" lon="1"/>
+        <trk><trkseg>
+          <trkpt lon="106.80" lat="-6.20"><time>2024-01-01T00:00:00Z</time></trkpt>
+          <trkpt lat='-6.21' lon='106.81'><ele>5</ele><time>2024-01-01T00:10:00Z</time></trkpt>
+        </trkseg></trk></gpx>''';
+      final route = GpxRoute.parse(gpx);
+      expect(route.isTrack, isTrue);
+      expect(route.points.first.latitude, -6.20);
+      expect(route.points.first.longitude, 106.80);
+      expect(route.points, hasLength(2));
+      final result = route.toRouteResult();
+      expect(result.osrmDurationSeconds, 600);
+      expect(result.distanceMeters, greaterThan(1000));
+    });
+
+    test('falls back to waypoints for road routing', () {
+      const gpx = '<gpx><wpt lat="1" lon="2"/><wpt lat="3" lon="4"/></gpx>';
+      final route = GpxRoute.parse(gpx);
+      expect(route.isTrack, isFalse);
+      expect(route.points.last.longitude, 4);
+    });
+
+    test('rejects files without a route', () {
+      expect(() => GpxRoute.parse('<gpx></gpx>'), throwsA(isA<RouteException>()));
+    });
+  });
+
   group('RouteService.parseOsrmResponse', () {
     test('parses a valid route', () {
       const body = '''

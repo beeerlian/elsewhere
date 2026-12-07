@@ -1028,10 +1028,29 @@ class _Itinerary extends StatelessWidget {
                   ? null
                   : () => _pick(context, WaypointSlot.newStop),
             ),
+            IconButton(
+              tooltip: 'Load route from GPX file',
+              icon: const Icon(Icons.file_open_outlined),
+              onPressed: () => _loadGpx(context),
+            ),
           ],
         ),
       ],
     );
+  }
+
+  Future<void> _loadGpx(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final gpx = await appState.client.pickGpxFile();
+      if (gpx != null) appState.loadGpx(gpx);
+    } on RouteException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on PlatformException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(e.message ?? 'Could not open the file')),
+      );
+    }
   }
 
   /// Tapping a waypoint arms it for a map tap; tapping the armed waypoint

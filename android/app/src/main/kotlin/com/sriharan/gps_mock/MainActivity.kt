@@ -20,6 +20,9 @@ class MainActivity : FlutterActivity() {
     private var pendingLink: String? = null
     private var linksChannel: MethodChannel? = null
 
+    /** Waiting for the system file picker opened by pickGpxFile. */
+    private var pendingGpxResult: MethodChannel.Result? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // A recreated activity still carries its original intent — only a
         // fresh launch delivers a new link.
@@ -113,6 +116,22 @@ class MainActivity : FlutterActivity() {
                         result.error("INVALID_ARGS", "routeFile/durationSeconds missing", null)
                     }
                 }
+                "pickGpxFile" -> {
+                    // A second tap while the picker is open replaces the first request.
+                    pendingGpxResult?.success(null)
+                    pendingGpxResult = result
+                    // GPX files carry no reliable MIME type; the content is validated in Dart.
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    try {
+                        startActivityForResult(intent, REQUEST_GPX)
+                    } catch (e: Exception) {
+                        pendingGpxResult = null
+                        result.error("NO_PICKER", "No file picker available", null)
+                    }
+                }
                 "getHistory" -> result.success(MockStateStore.getHistoryJson(this))
                 "clearHistory" -> {
                     MockStateStore.clearHistory(this)
@@ -195,6 +214,29 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Deprecated("FlutterActivity is not a ComponentActivity, so no result API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_GPX) return
+        val result = pendingGpxResult ?: return
+        pendingGpxResult = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            result.success(null)
+            return
+        }
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+            result.success(text)
+        } catch (e: Exception) {
+            result.error("READ_FAILED", "Could not read the file", null)
+        }
+    }
+
+    companion object {
+        private const val REQUEST_GPX = 4701
     }
 
     /** Whether the user has allowed this app to install APKs. Below Android

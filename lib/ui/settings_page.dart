@@ -79,6 +79,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
 
+                _Tile(
+                  icon: Icons.alt_route,
+                  title: 'Google Routes API key',
+                  subtitle: appState.googleRoutesKey.isEmpty
+                      ? 'Not set — routes come from OSRM'
+                      : 'Set — routes match Google Maps',
+                  onTap: () => _editGoogleKey(context, appState),
+                ),
+
                 _Section(title: 'Mocking'),
                 _Tile(
                   icon: Icons.checklist,
@@ -262,6 +271,48 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _editGoogleKey(BuildContext context, AppState appState) async {
+    final controller = TextEditingController(text: appState.googleRoutesKey);
+    final key = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Google Routes API key'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Routes then match Google Maps. Billed to your Google Cloud '
+              'project; stored only on this device. Leave empty to use OSRM.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                labelText: 'API key',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (key != null) await appState.setGoogleRoutesKey(key);
   }
 
   Future<void> _confirm(

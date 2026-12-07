@@ -37,6 +37,9 @@ class AppConstants {
       "https://api.github.com/repos/Sriharan-S/gps-mock/releases/latest";
 
   static const String photonBaseUrl = "https://photon.komoot.io/api/";
+  /// Optional: used instead of OSRM when the user enters an API key.
+  static const String googleRoutesUrl =
+      "https://routes.googleapis.com/directions/v2:computeRoutes";
   static const String osrmRouteBaseUrl =
       "https://router.project-osrm.org/route/v1/driving/";
 }

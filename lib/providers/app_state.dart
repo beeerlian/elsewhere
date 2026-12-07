@@ -146,6 +146,7 @@ class AppState with ChangeNotifier {
   final List<RouteStop> _routeStops = [];
   RouteResult? _plannedRoute;
   bool _fetchingRoute = false;
+  String _googleRoutesKey = '';
   String? _routeError;
 
   // UI-level state shared across tabs
@@ -192,6 +193,16 @@ class AppState with ChangeNotifier {
   CameraRequest? get cameraRequest => _cameraRequest;
   String? get lastError => _lastError;
   MockServiceClient get client => _client;
+  String get googleRoutesKey => _googleRoutesKey;
+
+  /// Stored on the device only. Empty means route with OSRM.
+  Future<void> setGoogleRoutesKey(String key) async {
+    _googleRoutesKey = key.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('google_routes_key', _googleRoutesKey);
+    unawaited(_fetchPlannedRoute());
+  }
 
   bool get routeMode => _routeMode;
   LatLng? get routeOrigin => _routeOrigin;
@@ -293,6 +304,7 @@ class AppState with ChangeNotifier {
       _themeMode = ThemeMode.values.asNameMap()[prefs.getString('theme_mode')] ??
           ThemeMode.system;
       _recentSearches = prefs.getStringList('recent_searches') ?? [];
+      _googleRoutesKey = prefs.getString('google_routes_key') ?? '';
       _routeAreas = (prefs.getStringList('route_areas') ?? [])
           .map((item) => RouteArea.fromJson(jsonDecode(item)))
           .toList();
@@ -559,6 +571,33 @@ class AppState with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Loads a route from GPX text. A track is used exactly as recorded; route
+  /// points or waypoints become start, stops and destination and are routed
+  /// along roads. Throws [RouteException] when the file holds no route.
+  void loadGpx(String gpx) {
+    final parsed = GpxRoute.parse(gpx);
+    final points = parsed.points;
+    _pendingWaypointPick = null;
+    _routeOrigin = points.first;
+    _routeOriginLabel = 'GPX start';
+    _routeDestination = points.last;
+    _routeDestinationLabel = 'GPX end';
+    _routeStops.clear();
+    if (!parsed.isTrack) {
+      for (var i = 1; i < points.length - 1; i++) {
+        _routeStops.add(RouteStop(points[i], 'GPX point ${i + 1}'));
+      }
+      unawaited(_fetchPlannedRoute());
+      return;
+    }
+    final route = parsed.toRouteResult();
+    _plannedRoute = route;
+    _routeError = null;
+    _fetchingRoute = false;
+    requestCameraBounds(GeoBounds.fromPoints(route.points));
+    notifyListeners();
+  }
+
   void retryRouteFetch() => unawaited(_fetchPlannedRoute());
 
   List<LatLng> get _plannedWaypoints => [
@@ -579,7 +618,10 @@ class AppState with ChangeNotifier {
     _fetchingRoute = true;
     notifyListeners();
     try {
-      final route = await _routeService.fetchRoute(waypoints);
+      final route = await _routeService.fetchRoute(
+        waypoints,
+        googleKey: _googleRoutesKey,
+      );
       // Ignore stale responses if the endpoints changed mid-fetch.
       if (!listEquals(waypoints, _plannedWaypoints)) return;
       _plannedRoute = route;
