@@ -975,6 +975,8 @@ class MapViewState extends State<MapView> with WidgetsBindingObserver {
     // destination) — and pressing and holding a waypoint before dragging it
     // fires a long press too.
     if (appState.routeMode) {
+      // A GPX route's waypoints come from the file.
+      if (appState.routeSource != RouteSource.manual) return;
       unawaited(_offerWaypointMenu(appState, screen, point));
       return;
     }

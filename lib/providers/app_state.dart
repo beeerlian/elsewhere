@@ -67,6 +67,18 @@ class RouteArea {
       );
 }
 
+/// Where a planned route comes from.
+enum RouteSource {
+  /// Waypoints placed on the map or typed as coordinates, routed by OSRM.
+  manual,
+
+  /// A GPX file's points followed exactly, joined by straight lines.
+  gpx,
+
+  /// A GPX file's points routed along roads by the Google Routes API.
+  gpxGoogle,
+}
+
 /// Which leg of the itinerary a map tap should fill in.
 enum WaypointSlot { origin, stop, destination, newStop }
 
@@ -146,6 +158,8 @@ class AppState with ChangeNotifier {
   final List<RouteStop> _routeStops = [];
   RouteResult? _plannedRoute;
   bool _fetchingRoute = false;
+  RouteSource _routeSource = RouteSource.manual;
+  GpxRoute? _gpx;
   String _googleRoutesKey = '';
   String? _routeError;
 
@@ -195,13 +209,27 @@ class AppState with ChangeNotifier {
   MockServiceClient get client => _client;
   String get googleRoutesKey => _googleRoutesKey;
 
-  /// Stored on the device only. Empty means route with OSRM.
+  RouteSource get routeSource => _routeSource;
+  bool get hasGpx => _gpx != null;
+  int get gpxPointCount => _gpx?.points.length ?? 0;
+
+  /// Stored on the device only; used by [RouteSource.gpxGoogle].
   Future<void> setGoogleRoutesKey(String key) async {
     _googleRoutesKey = key.trim();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('google_routes_key', _googleRoutesKey);
-    unawaited(_fetchPlannedRoute());
+    if (_routeSource == RouteSource.gpxGoogle && _gpx != null) {
+      unawaited(_fetchPlannedRoute());
+    }
+  }
+
+  /// Switching source starts over with an empty route.
+  void setRouteSource(RouteSource source) {
+    if (_routeSource == source) return;
+    _routeSource = source;
+    _pendingWaypointPick = null;
+    clearRoute();
   }
 
   bool get routeMode => _routeMode;
@@ -226,7 +254,10 @@ class AppState with ChangeNotifier {
     if (_routeMode == value) return;
     _routeMode = value;
     _pendingWaypointPick = null;
-    if (value && _routeOrigin == null && _currentLocation != null) {
+    if (value &&
+        _routeSource == RouteSource.manual &&
+        _routeOrigin == null &&
+        _currentLocation != null) {
       _routeOrigin = _currentLocation;
       // The placeholder is an instruction, not a place name — fall back to
       // coordinates until the pin has a real label.
@@ -516,18 +547,21 @@ class AppState with ChangeNotifier {
   // ------------------------------------------------------- mock navigation
 
   void setRouteOrigin(LatLng location, String label) {
+    if (_routeSource != RouteSource.manual) return;
     _routeOrigin = location;
     _routeOriginLabel = label;
     unawaited(_fetchPlannedRoute());
   }
 
   void setRouteDestination(LatLng location, String label) {
+    if (_routeSource != RouteSource.manual) return;
     _routeDestination = location;
     _routeDestinationLabel = label;
     unawaited(_fetchPlannedRoute());
   }
 
   void swapRouteEndpoints() {
+    if (_routeSource != RouteSource.manual) return;
     final location = _routeOrigin;
     final label = _routeOriginLabel;
     _routeOrigin = _routeDestination;
@@ -543,17 +577,20 @@ class AppState with ChangeNotifier {
   }
 
   void addRouteStop(LatLng location, String label) {
+    if (_routeSource != RouteSource.manual) return;
     _routeStops.add(RouteStop(location, label));
     unawaited(_fetchPlannedRoute());
   }
 
   void updateRouteStop(int index, LatLng location, String label) {
+    if (_routeSource != RouteSource.manual) return;
     if (index < 0 || index >= _routeStops.length) return;
     _routeStops[index] = RouteStop(location, label);
     unawaited(_fetchPlannedRoute());
   }
 
   void removeRouteStop(int index) {
+    if (_routeSource != RouteSource.manual) return;
     if (index < 0 || index >= _routeStops.length) return;
     _routeStops.removeAt(index);
     unawaited(_fetchPlannedRoute());
@@ -565,62 +602,69 @@ class AppState with ChangeNotifier {
     _routeDestination = null;
     _routeDestinationLabel = '';
     _routeStops.clear();
+    _gpx = null;
     _plannedRoute = null;
     _routeError = null;
     _fetchingRoute = false;
     notifyListeners();
   }
 
-  /// Loads a route from GPX text. A track is used exactly as recorded; route
-  /// points or waypoints become start, stops and destination and are routed
-  /// along roads. Throws [RouteException] when the file holds no route.
+  /// Loads GPX text for the GPX sources: followed as-is, or routed by
+  /// Google. Throws [RouteException] when the file holds no points.
   void loadGpx(String gpx) {
     final parsed = GpxRoute.parse(gpx);
-    final points = parsed.points;
+    _gpx = parsed;
     _pendingWaypointPick = null;
-    _routeOrigin = points.first;
+    _routeOrigin = parsed.points.first;
     _routeOriginLabel = 'GPX start';
-    _routeDestination = points.last;
+    _routeDestination = parsed.points.last;
     _routeDestinationLabel = 'GPX end';
     _routeStops.clear();
-    if (!parsed.isTrack) {
-      for (var i = 1; i < points.length - 1; i++) {
-        _routeStops.add(RouteStop(points[i], 'GPX point ${i + 1}'));
-      }
-      unawaited(_fetchPlannedRoute());
-      return;
-    }
-    final route = parsed.toRouteResult();
-    _plannedRoute = route;
-    _routeError = null;
-    _fetchingRoute = false;
-    requestCameraBounds(GeoBounds.fromPoints(route.points));
-    notifyListeners();
+    unawaited(_fetchPlannedRoute());
   }
 
   void retryRouteFetch() => unawaited(_fetchPlannedRoute());
 
-  List<LatLng> get _plannedWaypoints => [
-        if (_routeOrigin != null) _routeOrigin!,
-        ..._routeStops.map((stop) => stop.location),
-        if (_routeDestination != null) _routeDestination!,
-      ];
+  /// Google takes an origin, a destination and at most 25 stops between.
+  static const _googleMaxWaypoints = 27;
+
+  List<LatLng> get _plannedWaypoints => _routeSource == RouteSource.gpxGoogle
+      ? _gpx?.sampled(_googleMaxWaypoints) ?? const []
+      : [
+          if (_routeOrigin != null) _routeOrigin!,
+          ..._routeStops.map((stop) => stop.location),
+          if (_routeDestination != null) _routeDestination!,
+        ];
 
   Future<void> _fetchPlannedRoute() async {
     _plannedRoute = null;
     _routeError = null;
-    if (_routeOrigin == null || _routeDestination == null) {
+    final gpx = _gpx;
+    if (_routeSource == RouteSource.gpx && gpx != null) {
+      _plannedRoute = gpx.toRouteResult();
+      _fetchingRoute = false;
+      requestCameraBounds(GeoBounds.fromPoints(gpx.points));
+      return;
+    }
+    if (_routeSource == RouteSource.gpxGoogle && _googleRoutesKey.isEmpty) {
+      _routeError = 'Set the Google Routes API key first.';
       notifyListeners();
       return;
     }
     final waypoints = _plannedWaypoints;
+    if (waypoints.length < 2 ||
+        (_routeSource == RouteSource.manual &&
+            (_routeOrigin == null || _routeDestination == null))) {
+      notifyListeners();
+      return;
+    }
 
     _fetchingRoute = true;
     notifyListeners();
     try {
       final route = await _routeService.fetchRoute(
         waypoints,
-        googleKey: _googleRoutesKey,
+        googleKey: _routeSource == RouteSource.gpxGoogle ? _googleRoutesKey : '',
       );
       // Ignore stale responses if the endpoints changed mid-fetch.
       if (!listEquals(waypoints, _plannedWaypoints)) return;

@@ -87,6 +87,9 @@ void main() {
         hasDecreaseAction: true,
       ),
     );
+    // Needs content taller than half, so full and half differ.
+    appState.setRouteMode(true);
+    await tester.pumpAndSettle();
 
     await tester.drag(handle(), const Offset(0, -200));
     await tester.pumpAndSettle();

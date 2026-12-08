@@ -26,16 +26,14 @@ class RouteException implements Exception {
   String toString() => message;
 }
 
-/// What a GPX file holds: a recorded track to follow as-is, or a handful of
-/// waypoints (route points / wpt) that still need road routing.
+/// The points of a GPX file: a recorded track, route points or waypoints.
 class GpxRoute {
   final List<LatLng> points;
-  final bool isTrack;
 
   /// Seconds between the first and last track point, when the file has times.
   final double? recordedSeconds;
 
-  const GpxRoute(this.points, {required this.isTrack, this.recordedSeconds});
+  const GpxRoute(this.points, {this.recordedSeconds});
 
   /// Parses GPX text. Uses `<trkpt>` when present, else `<rtept>`, else `<wpt>`.
   /// shortcut: regex instead of an XML parser — fine for GPX's flat point
@@ -65,7 +63,6 @@ class GpxRoute {
           : null;
       return GpxRoute(
         points,
-        isTrack: tag == 'trkpt',
         recordedSeconds: seconds != null && seconds > 0 ? seconds : null,
       );
     }
@@ -77,8 +74,19 @@ class GpxRoute {
     return m == null ? null : double.tryParse(m[1]!.trim());
   }
 
-  /// A track as a ready-to-drive route. Without recorded times the default
-  /// duration assumes 40 km/h.
+  /// At most [max] points, evenly spread, always keeping the first and last.
+  /// ponytail: even by index, not by distance; a dense track can lose a turn
+  /// between samples — split into several requests if that matters.
+  List<LatLng> sampled(int max) {
+    if (points.length <= max) return points;
+    return [
+      for (var i = 0; i < max; i++)
+        points[(i * (points.length - 1) / (max - 1)).round()],
+    ];
+  }
+
+  /// The points joined by straight lines, as a ready-to-drive route. Without
+  /// recorded times the default duration assumes 40 km/h.
   RouteResult toRouteResult() {
     const distance = Distance();
     var meters = 0.0;

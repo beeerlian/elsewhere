@@ -44,7 +44,6 @@ void main() {
           <trkpt lat='-6.21' lon='106.81'><ele>5</ele><time>2024-01-01T00:10:00Z</time></trkpt>
         </trkseg></trk></gpx>''';
       final route = GpxRoute.parse(gpx);
-      expect(route.isTrack, isTrue);
       expect(route.points.first.latitude, -6.20);
       expect(route.points.first.longitude, 106.80);
       expect(route.points, hasLength(2));
@@ -53,11 +52,21 @@ void main() {
       expect(result.distanceMeters, greaterThan(1000));
     });
 
-    test('falls back to waypoints for road routing', () {
+    test('falls back to waypoints', () {
       const gpx = '<gpx><wpt lat="1" lon="2"/><wpt lat="3" lon="4"/></gpx>';
       final route = GpxRoute.parse(gpx);
-      expect(route.isTrack, isFalse);
       expect(route.points.last.longitude, 4);
+    });
+
+    test("samples down to Google's waypoint limit, keeping both ends", () {
+      final route = GpxRoute([
+        for (var i = 0; i < 1000; i++) LatLng(i / 1000, 0),
+      ]);
+      final sampled = route.sampled(27);
+      expect(sampled, hasLength(27));
+      expect(sampled.first, route.points.first);
+      expect(sampled.last, route.points.last);
+      expect(route.sampled(2000), same(route.points));
     });
 
     test('rejects files without a route', () {

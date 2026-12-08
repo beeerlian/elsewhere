@@ -6,10 +6,9 @@ import 'package:gps_mock/providers/app_state.dart';
 import 'package:gps_mock/services/route_service.dart';
 import 'package:gps_mock/ui/widgets/place_search_bar.dart';
 import 'package:gps_mock/ui/onboarding_dialog.dart';
-import 'package:gps_mock/ui/save_favorite_dialog.dart';
+import 'package:gps_mock/ui/settings_page.dart';
 import 'package:gps_mock/ui/theme.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 /// The deck docked to the bottom of the map.
 ///
@@ -632,17 +631,17 @@ class _ModeTile extends StatelessWidget {
 
 // ---------------------------------------------------------------- fixed spot
 
-/// Fixed mode: the coordinates being held, and the things worth doing with
-/// them. Starting and stopping lives in the peek bar above.
+/// Fixed mode: the coordinates being held. Set them by tapping or dragging
+/// on the map, or by typing them into the search bar. Starting and stopping
+/// lives in the peek bar above.
 class _FixedSpotPanel extends StatelessWidget {
   const _FixedSpotPanel();
 
   @override
   Widget build(BuildContext context) {
-    final appState = context.watch<AppState>();
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final location = appState.currentLocation;
+    final location = context.watch<AppState>().currentLocation;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -699,92 +698,7 @@ class _FixedSpotPanel extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            _QuickAction(
-              icon: Icons.bookmark_add_outlined,
-              label: 'Save',
-              onPressed: location == null
-                  ? null
-                  : () => showDialog(
-                        context: context,
-                        builder: (_) => const SaveFavoriteDialog(),
-                      ),
-            ),
-            _QuickAction(
-              icon: Icons.ios_share,
-              label: 'Share',
-              onPressed: location == null
-                  ? null
-                  : () => SharePlus.instance.share(
-                        ShareParams(
-                          text: '${appState.currentAddress}\n'
-                              '${location.latitude.toStringAsFixed(6)}, '
-                              '${location.longitude.toStringAsFixed(6)}\n'
-                              'https://www.openstreetmap.org/'
-                              '?mlat=${location.latitude}'
-                              '&mlon=${location.longitude}'
-                              '#map=16/${location.latitude}/'
-                              '${location.longitude}',
-                          subject: 'Location from GPS Mock',
-                        ),
-                      ),
-            ),
-          ],
-        ),
       ],
-    );
-  }
-}
-
-/// A compact icon-over-label action. Sized to sit three-up in a row without
-/// the heavy boxes the old panel used.
-class _QuickAction extends StatelessWidget {
-  const _QuickAction({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final enabled = onPressed != null;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                size: 22,
-                color: enabled
-                    ? scheme.primary
-                    : scheme.onSurface.withValues(alpha: .38),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: enabled
-                      ? scheme.onSurface
-                      : scheme.onSurface.withValues(alpha: .38),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -836,7 +750,31 @@ class _RoutePlannerPanelState extends State<_RoutePlannerPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _Itinerary(appState: appState),
+        SegmentedButton<RouteSource>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: RouteSource.manual, label: Text('Manual')),
+            ButtonSegment(value: RouteSource.gpx, label: Text('GPX')),
+            ButtonSegment(
+              value: RouteSource.gpxGoogle,
+              label: Text('GPX + Google'),
+            ),
+          ],
+          selected: {appState.routeSource},
+          onSelectionChanged: (value) {
+            setState(() {
+              _minutes = null;
+              _prefilledFor = null;
+              _arriveBy = null;
+            });
+            appState.setRouteSource(value.single);
+          },
+        ),
+        const SizedBox(height: 14),
+        if (appState.routeSource == RouteSource.manual)
+          _Itinerary(appState: appState)
+        else
+          _GpxSource(appState: appState),
         if (appState.fetchingRoute) ...[
           const SizedBox(height: 16),
           const LinearProgressIndicator(minHeight: 3),
@@ -1028,29 +966,10 @@ class _Itinerary extends StatelessWidget {
                   ? null
                   : () => _pick(context, WaypointSlot.newStop),
             ),
-            IconButton(
-              tooltip: 'Load route from GPX file',
-              icon: const Icon(Icons.file_open_outlined),
-              onPressed: () => _loadGpx(context),
-            ),
           ],
         ),
       ],
     );
-  }
-
-  Future<void> _loadGpx(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final gpx = await appState.client.pickGpxFile();
-      if (gpx != null) appState.loadGpx(gpx);
-    } on RouteException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    } on PlatformException catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(e.message ?? 'Could not open the file')),
-      );
-    }
   }
 
   /// Tapping a waypoint arms it for a map tap; tapping the armed waypoint
@@ -1107,6 +1026,63 @@ class _Itinerary extends StatelessWidget {
           case WaypointSlot.newStop:
             appState.addRouteStop(location, label);
         }
+    }
+  }
+}
+
+/// The GPX sources: one button to pick the file, and what was loaded.
+class _GpxSource extends StatelessWidget {
+  const _GpxSource({required this.appState});
+
+  final AppState appState;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final google = appState.routeSource == RouteSource.gpxGoogle;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          google
+              ? "The file's points are routed along roads by Google."
+              : "The file's points are followed exactly as recorded.",
+          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+        ),
+        const SizedBox(height: 10),
+        if (google && appState.googleRoutesKey.isEmpty) ...[
+          OutlinedButton.icon(
+            onPressed: () => editGoogleRoutesKey(context, appState),
+            icon: const Icon(Icons.key),
+            label: const Text('Set Google Routes API key'),
+          ),
+          const SizedBox(height: 8),
+        ],
+        OutlinedButton.icon(
+          onPressed: () => _load(context),
+          icon: const Icon(Icons.file_open_outlined),
+          label: Text(
+            appState.hasGpx
+                ? 'GPX loaded · ${appState.gpxPointCount} points — change'
+                : 'Load GPX file',
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _load(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final gpx = await appState.client.pickGpxFile();
+      if (gpx != null) appState.loadGpx(gpx);
+    } on RouteException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on PlatformException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(e.message ?? 'Could not open the file')),
+      );
     }
   }
 }
@@ -1199,7 +1175,7 @@ class _WaypointRow extends StatelessWidget {
                             ),
                             if (armed)
                               Text(
-                                'Tap the map — or tap again to search',
+                                'Tap the map — or tap again to type coordinates',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: scheme.onPrimaryContainer
